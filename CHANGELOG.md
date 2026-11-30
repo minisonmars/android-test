@@ -5,6 +5,10 @@ Each build uses the "Next" section as its release notes on GitHub, then renames 
 
 ## Next
 
+- (nothing yet)
+
+## v0.3.74
+
 - DVLA tax and MOT check (Settings > Experimental to add your own free DVLA API key, with steps for getting one). On a motorhome, campervan or car page, "Check tax and MOT with DVLA" shows tax and MOT status and dates and the registration details, fills in any blank details, and sets the MOT and Road tax reminders. The key stays on the phone and isn't backed up.
 
 ## v0.3.73
