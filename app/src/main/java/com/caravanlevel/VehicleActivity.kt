@@ -169,6 +169,7 @@ class VehicleActivity : Page() {
 
         // Mileage
         if (v.type.motorised) mileage(v) // caravans have no odometer
+        if (v.type.motorised) fuelEconomy(v)
 
         files(v)
 
@@ -505,6 +506,72 @@ class VehicleActivity : Page() {
             v.usage = usages[it]
             saveAndRebuild()
         })
+    }
+
+    /** Trips this vehicle drove: its own, and for a tow car (if it's the only one) the caravan trips too. */
+    private fun tripsFor(v: Vehicle): List<Trip> {
+        val onlyCar = v.type == VehicleType.CAR && garage.vehicles.count { it.type == VehicleType.CAR } == 1
+        return garage.trips.filter { t ->
+            t.vehicleId == v.id || (onlyCar && garage.vehicles.firstOrNull { it.id == t.vehicleId }?.type == VehicleType.CARAVAN)
+        }
+    }
+
+    private fun fuelEconomy(v: Vehicle) {
+        content.addView(ui.heading("Fuel economy"))
+        val trips = tripsFor(v).filter { it.mpg != null }
+        fun towed(t: Trip) = t.towing ?: (garage.vehicles.firstOrNull { it.id == t.vehicleId }?.type == VehicleType.CARAVAN)
+        if (trips.isEmpty()) {
+            content.addView(ui.text("Add MPG to your trips in the Trip diary to see averages here.", 16f, Colours.MUTED))
+        } else {
+            Fuel.average(trips)?.let { content.addView(ui.text("Average from ${trips.size} trip${if (trips.size == 1) "" else "s"}: ${Fuel.text(it)}", 18f)) }
+            Fuel.average(trips.filter { towed(it) })?.let { content.addView(ui.text("Towing: ${Fuel.text(it)}", 18f)) }
+            Fuel.average(trips.filter { !towed(it) })?.let { content.addView(ui.text("Not towing: ${Fuel.text(it)}", 18f)) }
+        }
+        content.addView(ui.button("MPG calculator", Colours.TILE) { mpgCalculator() })
+    }
+
+    /** Works out MPG from litres (or money spent and price per litre) and distance. Nothing is saved. */
+    private fun mpgCalculator() {
+        val unit = Units.distUnit(this)
+        val box = ui.column(20)
+        box.addView(ui.label("Distance driven ($unit)"))
+        val dist = ui.numberField(hint = "For example: 320.00"); box.addView(dist)
+        box.addView(ui.label("Fuel put in (litres)"))
+        val litres = ui.numberField(hint = "Or fill in the two below"); box.addView(litres)
+        box.addView(ui.label("Or money spent (£)"))
+        val spent = ui.numberField(hint = "For example: 75.40"); box.addView(spent)
+        box.addView(ui.label("Price per litre (pence)"))
+        val ppl = ui.numberField(hint = "For example: 139.90"); box.addView(ppl)
+        val result = ui.text("Fill in the distance and the fuel", 18f, Colours.ACCENT, bold = true).apply { setPadding(0, ui.dp(12), 0, 0) }
+        box.addView(result)
+        fun f(e: EditText) = e.text.toString().replace(",", "").trim().toFloatOrNull() ?: 0f
+        fun work() {
+            val d = f(dist)
+            val miles = if (AppPrefs.km(this)) d / Units.KM_PER_MILE.toFloat() else d
+            val pence = f(ppl)
+            val l = f(litres).takeIf { it > 0 } ?: if (f(spent) > 0 && pence > 0) f(spent) * 100f / pence else 0f
+            val mpg = Fuel.mpg(miles, l)
+            result.text = if (mpg == null) "Fill in the distance and the fuel" else buildString {
+                append(Fuel.text(mpg))
+                append("\n").append(String.format(java.util.Locale.UK, "%.2f miles per litre", miles / l))
+                append("\n").append(String.format(java.util.Locale.UK, "%.2f litres per 100 km", l / (miles * Units.KM_PER_MILE.toFloat()) * 100f))
+                if (f(spent) > 0 || pence > 0) {
+                    val cost = if (f(spent) > 0) f(spent) else l * pence / 100f
+                    append("\n").append(String.format(java.util.Locale.UK, "Fuel used: %.2f litres, £%.2f", l, cost))
+                    append("\n").append(String.format(java.util.Locale.UK, "Cost per mile: %.1fp", cost * 100f / miles))
+                }
+            }
+        }
+        listOf(dist, litres, spent, ppl).forEach { e ->
+            e.addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(x: android.text.Editable?) = work()
+                override fun beforeTextChanged(x: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(x: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
+        }
+        AlertDialog.Builder(this).setTitle("MPG calculator (UK gallons)")
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Close", null).show()
     }
 
     private fun addReading(v: Vehicle) {

@@ -114,6 +114,8 @@ class DiaryEditActivity : Activity() {
             garage.vehicles.firstOrNull { it.id == t.vehicleId }?.let { col.addView(ui.text("With ${it.name}", 16f, Colours.MUTED)) }
         }
 
+        fuel(t)
+
         col.addView(ui.heading(if (t.stops.size == 1) "Stop" else "Stops"))
         t.stops.sortedBy { it.startMs }.forEachIndexed { i, s -> stopSection(s, i + 1) }
 
@@ -139,6 +141,86 @@ class DiaryEditActivity : Activity() {
         } else {
             col.addView(ui.button("Done", Colours.ACCENT) { finish() })
         }
+    }
+
+    /** Whether the trip was towing: as ticked, else yes when the trip's vehicle is a caravan. */
+    private fun towing(t: Trip) = t.towing ?: (garage.vehicles.firstOrNull { it.id == t.vehicleId }?.type == VehicleType.CARAVAN)
+
+    /** Fuel economy for the whole trip: typed in, or worked out from litres and miles or odometer readings. */
+    private fun fuel(t: Trip) {
+        if (!editing) {
+            val mpg = t.mpg ?: return
+            col.addView(ui.text("Fuel: ${Fuel.text(mpg)}" + if (towing(t)) " (towing)" else " (not towing)", 17f))
+            return
+        }
+        col.addView(ui.heading("Fuel economy"))
+        val tow = android.widget.CheckBox(this).apply {
+            text = "Towing on this trip"
+            textSize = 17f
+            setTextColor(Colours.TEXT)
+            isChecked = towing(t)
+            setOnCheckedChangeListener { _, on -> t.towing = on }
+        }
+        col.addView(tow)
+        col.addView(ui.label("MPG"))
+        val modes = FuelMode.values().toList()
+        col.addView(ui.spinner(modes.map { it.label }, modes.indexOf(t.fuelMode)) {
+            if (modes[it] != t.fuelMode) { keep(); t.fuelMode = modes[it]; keep(); build() }
+        })
+        val unit = Units.distUnit(this)
+        fun num(f: Float) = if (f > 0) Store.fixed(f) else ""
+        fun dist(m: Int) = if (m > 0) Units.distNumber(this, m).replace(",", "") else ""
+        val result = ui.text("", 20f, Colours.ACCENT, bold = true).apply { setPadding(0, ui.dp(8), 0, 0) }
+        val read = mutableListOf<() -> Unit>()
+        fun show() {
+            read.forEach { it() }
+            result.text = when (t.fuelMode) {
+                FuelMode.NONE, FuelMode.TYPED -> ""
+                else -> t.mpg?.let { Fuel.text(it) } ?: "Fill in litres and miles to work out the MPG"
+            }
+        }
+        fun watch(e: android.widget.EditText) = e.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(x: android.text.Editable?) = show()
+            override fun beforeTextChanged(x: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(x: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        fun litresField() {
+            col.addView(ui.label("Fuel put in (litres)"))
+            val f = ui.numberField(num(t.litres), "For example: 55.20")
+            col.addView(f); watch(f)
+            read.add { t.litres = f.text.toString().trim().toFloatOrNull() ?: 0f }
+        }
+        when (t.fuelMode) {
+            FuelMode.NONE -> {}
+            FuelMode.TYPED -> {
+                val f = ui.numberField(num(t.mpgTyped), "Miles per gallon, for example: 24.5")
+                col.addView(f)
+                read.add { t.mpgTyped = f.text.toString().trim().toFloatOrNull() ?: 0f }
+            }
+            FuelMode.TANK -> {
+                litresField()
+                col.addView(ui.label("Distance driven on it ($unit)"))
+                val f = ui.wholeNumberField(dist(t.fuelMiles))
+                col.addView(f); watch(f)
+                read.add { t.fuelMiles = Units.parseDist(this, f.text.toString()) ?: 0 }
+            }
+            FuelMode.ODOMETER -> {
+                litresField()
+                col.addView(ui.label("Odometer at the start ($unit)"))
+                val a = ui.wholeNumberField(dist(t.odoStart))
+                col.addView(a); watch(a)
+                col.addView(ui.label("Odometer at the end ($unit)"))
+                val b = ui.wholeNumberField(dist(t.odoEnd))
+                col.addView(b); watch(b)
+                read.add {
+                    t.odoStart = Units.parseDist(this, a.text.toString()) ?: 0
+                    t.odoEnd = Units.parseDist(this, b.text.toString()) ?: 0
+                }
+            }
+        }
+        if (t.fuelMode != FuelMode.NONE && t.fuelMode != FuelMode.TYPED) col.addView(result)
+        show()
+        commits.add { read.forEach { it() } }
     }
 
     /** A stop: a header to tap (site name and dates), and the details when it's open. */

@@ -408,8 +408,34 @@ class Trip(
 
     fun searchText() = (listOf(title) + stops.map { it.searchText() }).joinToString(" ").lowercase()
 
+    // Fuel economy for the trip: typed in, or worked out from litres and miles (or odometer readings)
+    var fuelMode: FuelMode = FuelMode.NONE
+    var mpgTyped = 0f
+    var litres = 0f
+    var fuelMiles = 0          // miles driven on those litres (FuelMode.TANK)
+    var odoStart = 0           // odometer readings in miles (FuelMode.ODOMETER)
+    var odoEnd = 0
+    var towing: Boolean? = null // null = not said: taken from the trip's vehicle
+
+    /** Miles per UK gallon, or null if there isn't enough to work it out. */
+    val mpg: Float? get() = when (fuelMode) {
+        FuelMode.NONE -> null
+        FuelMode.TYPED -> mpgTyped.takeIf { it > 0 }
+        FuelMode.TANK -> Fuel.mpg(fuelMiles.toFloat(), litres)
+        FuelMode.ODOMETER -> Fuel.mpg((odoEnd - odoStart).toFloat(), litres)
+    }
+    /** Miles and litres when both are known, for fair averages. */
+    val fuelUsed: Pair<Float, Float>? get() = when (fuelMode) {
+        FuelMode.TANK -> if (fuelMiles > 0 && litres > 0) fuelMiles.toFloat() to litres else null
+        FuelMode.ODOMETER -> if (odoEnd > odoStart && litres > 0) (odoEnd - odoStart).toFloat() to litres else null
+        else -> null
+    }
+
     fun json() = JSONObject().put("id", id).put("title", title).put("vehicle", vehicleId ?: JSONObject.NULL)
         .put("stops", JSONArray().apply { stops.forEach { put(it.json()) } })
+        .put("fuelMode", fuelMode.name).put("mpg", mpgTyped.toDouble()).put("litres", litres.toDouble())
+        .put("fuelMiles", fuelMiles).put("odoStart", odoStart).put("odoEnd", odoEnd)
+        .put("towing", towing ?: JSONObject.NULL)
 
     companion object {
         fun from(o: JSONObject): Trip {
@@ -417,8 +443,39 @@ class Trip(
             // Before v0.3.46 a trip was a single stop with its details at the top level
             val stops = if (o.has("stops")) o.optJSONArray("stops").objects().map { Stop.from(it) }.toMutableList()
                 else mutableListOf(Stop.from(o))
-            return Trip(o.optString("title"), vehicle, stops, o.optString("id", newId()))
+            return Trip(o.optString("title"), vehicle, stops, o.optString("id", newId())).apply {
+                fuelMode = FuelMode.values().firstOrNull { it.name == o.optString("fuelMode") } ?: FuelMode.NONE
+                mpgTyped = o.optDouble("mpg", 0.0).toFloat()
+                litres = o.optDouble("litres", 0.0).toFloat()
+                fuelMiles = o.optInt("fuelMiles")
+                odoStart = o.optInt("odoStart")
+                odoEnd = o.optInt("odoEnd")
+                towing = if (o.has("towing") && !o.isNull("towing")) o.optBoolean("towing") else null
+            }
         }
+    }
+}
+
+enum class FuelMode(val label: String) {
+    NONE("Not recorded"),
+    TYPED("Type in the MPG"),
+    TANK("Litres and miles on a tank"),
+    ODOMETER("Litres and odometer readings")
+}
+
+/** Miles per gallon (UK gallons, 4.54609 litres). */
+object Fuel {
+    const val LITRES_PER_GALLON = 4.54609f
+    fun mpg(miles: Float, litres: Float): Float? = if (miles > 0 && litres > 0) miles / (litres / LITRES_PER_GALLON) else null
+    fun text(mpg: Float) = String.format(java.util.Locale.UK, "%.1f mpg", mpg)
+
+    /** Average MPG over trips: total miles over total gallons when every trip has litres, else the mean of the figures. */
+    fun average(trips: List<Trip>): Float? {
+        val recorded = trips.filter { it.mpg != null }
+        if (recorded.isEmpty()) return null
+        val used = recorded.mapNotNull { it.fuelUsed }
+        if (used.size == recorded.size) return mpg(used.sumOf { it.first.toDouble() }.toFloat(), used.sumOf { it.second.toDouble() }.toFloat())
+        return recorded.map { it.mpg!! }.average().toFloat()
     }
 }
 
