@@ -100,3 +100,90 @@ object Dvla {
         } finally { c.disconnect() }
     }
 }
+
+/** A reminder that doesn't match DVLA's date: [oldMs] null and [exists] false = to be created. */
+class DvlaChange(val title: String, val dueMs: Long, val oldMs: Long?, val exists: Boolean) {
+    val text get() = if (!exists) "$title: create for ${Units.date(dueMs)}"
+        else "$title: change from ${oldMs?.let { Units.date(it) } ?: "no date"} to ${Units.date(dueMs)}"
+}
+
+object DvlaReminders {
+    /** What would need changing so the "MOT" and "Road tax" reminders match DVLA's dates. */
+    fun changes(v: Vehicle, d: Dvla.Info): List<DvlaChange> = listOfNotNull(
+        one(v, "MOT", d.motExpiry), one(v, "Road tax", d.taxDue)
+    )
+
+    private fun one(v: Vehicle, title: String, due: Long?): DvlaChange? {
+        due ?: return null
+        val r = v.reminders.firstOrNull { it.title.equals(title, true) }
+        if (r?.dueMs?.let { Units.startOfDay(it) == Units.startOfDay(due) } == true) return null
+        return DvlaChange(title, due, r?.dueMs, r != null)
+    }
+
+    fun apply(v: Vehicle, changes: List<DvlaChange>) = changes.forEach { c ->
+        val r = v.reminders.firstOrNull { it.title.equals(c.title, true) }
+        val note = if (c.title == "MOT") "MOT expiry date from DVLA." else "Tax due date from DVLA."
+        v.setReminder(c.title, c.dueMs, repeatMonths = r?.repeatMonths?.takeIf { it > 0 } ?: 12,
+            repeatMiles = r?.repeatMiles ?: 0, notes = if (r == null || r.notes.isBlank()) note else "")
+    }
+}
+
+/**
+ * Checks DVLA in the background (from the daily 9am alarm): weekly, or daily from a month before
+ * the MOT or tax is due until DVLA shows the new date. Saves the record; if the reminders no
+ * longer match, a notification opens the vehicle page to ask before changing them.
+ */
+object DvlaAuto {
+    private const val DAY = 24 * 3600_000L
+    private const val CHANNEL = "dvla"
+    const val EXTRA_ASK = "dvlaAsk"
+
+    private fun renewalSoon(d: Dvla.Info): Boolean {
+        val soon = System.currentTimeMillis() + 31 * DAY
+        return listOfNotNull(d.motExpiry, d.taxDue).any { it < soon }
+    }
+
+    fun runIfDue(ctx: Context) {
+        val key = Dvla.key(ctx)
+        if (key.isBlank()) return
+        val g = GarageStore.load(ctx)
+        var changed = false
+        val now = System.currentTimeMillis()
+        for (v in g.vehicles.filter { it.type.motorised }) {
+            val reg = Dvla.clean(v.details.firstOrNull { it.label == "Registration" }?.value.orEmpty())
+            if (reg.isEmpty()) continue
+            val old = try { if (v.dvlaRecord.isBlank()) null else Dvla.Info(JSONObject(v.dvlaRecord)) } catch (_: Exception) { null }
+            val gap = if (old != null && renewalSoon(old)) 20 * 3600_000L else 6 * DAY + 20 * 3600_000L
+            if (now - v.dvlaCheckedMs < gap) continue
+            val d = try { Dvla.lookup(key, reg) } catch (_: Exception) { continue }
+            v.dvlaRecord = d.o.toString(); v.dvlaCheckedMs = now; changed = true
+            val changes = DvlaReminders.changes(v, d)
+            // Ask once for each new set of dates, not every day
+            val sig = changes.joinToString("|") { "${it.title}=${Units.date(it.dueMs)}" }
+            val prefs = ctx.getSharedPreferences("app", Context.MODE_PRIVATE)
+            if (changes.isNotEmpty() && prefs.getString("dvlaAsked_${v.id}", "") != sig) {
+                prefs.edit().putString("dvlaAsked_${v.id}", sig).apply()
+                notify(ctx, v, changes)
+            }
+        }
+        if (changed) GarageStore.save(ctx, g)
+    }
+
+    private fun notify(ctx: Context, v: Vehicle, changes: List<DvlaChange>) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(
+            android.app.NotificationChannel(CHANNEL, "DVLA checks", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        val open = android.content.Intent(ctx, VehicleActivity::class.java)
+            .putExtra(EXTRA_ASK, v.id)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pi = android.app.PendingIntent.getActivity(ctx, ("dvla" + v.id).hashCode(), open,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+        val b = if (android.os.Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(ctx, CHANNEL)
+            else @Suppress("DEPRECATION") android.app.Notification.Builder(ctx)
+        nm.notify(("dvla" + v.id).hashCode(), b.setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("New DVLA dates: ${v.name}")
+            .setContentText(changes.joinToString("; ") { it.text } + ". Tap to update the reminders.")
+            .setStyle(android.app.Notification.BigTextStyle().bigText(changes.joinToString("\n") { it.text } + "\nTap to update the reminders."))
+            .setContentIntent(pi).setAutoCancel(true).build())
+    }
+}

@@ -5,7 +5,10 @@ Each build uses the "Next" section as its release notes on GitHub, then renames 
 
 ## Next
 
-- DVLA tax and MOT check (Settings > Experimental to add your own free DVLA API key, with steps for getting one). On a motorhome, campervan or car page, "Check tax and MOT with DVLA" shows tax and MOT status and dates and the registration details, fills in any blank details, and sets the MOT and Road tax reminders. The key stays on the phone and isn't backed up.
+- DVLA tax and MOT check. Add your own free DVLA API key in Settings > Experimental, which has the steps for getting one. The key stays on the phone and isn't backed up.
+- On a motorhome, campervan or car page, "Check tax and MOT with DVLA" shows tax and MOT status and dates and the registration details. After the first check, a "DVLA record" button shows the saved record, with "Check again".
+- If the MOT or Road tax reminders don't match DVLA's dates (or don't exist), it asks before updating or creating them. It can also fill in blank details (make, year, colour, fuel, engine size, first registered).
+- Automatic DVLA checks: weekly, and daily from a month before the MOT or tax is due until DVLA shows the new date. If the dates no longer match your reminders, a notification asks you to update them.
 
 ## v0.3.73
 

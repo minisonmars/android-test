@@ -256,6 +256,8 @@ class Vehicle(
 
     // Dealer special: a version made for one dealer, built on a standard model
     var dealerSpecial = false
+    var dvlaRecord = ""      // last DVLA Vehicle Enquiry reply (JSON text), "" = never checked
+    var dvlaCheckedMs = 0L
     var baseModel = ""
     var dealer = ""
 
@@ -295,7 +297,7 @@ class Vehicle(
             .put("photo", photo ?: JSONObject.NULL)
             .put("packingAdded", packingAdded)
             .put("files", JSONArray().apply { files.forEach { put(it) } })
-            .put("dealerSpecial", dealerSpecial).put("baseModel", baseModel).put("dealer", dealer)
+            .put("dvlaRecord", dvlaRecord).put("dvlaChecked", dvlaCheckedMs).put("dealerSpecial", dealerSpecial).put("baseModel", baseModel).put("dealer", dealer)
             .put("mro", mroKg).put("mtplm", mtplmKg)
             .put("noseLimit", noseLimitKg).put("nose", noseKg).put("loaded", loadedKg)
             .put("towLimit", towLimitKg).put("towCar", towCarId)
@@ -351,6 +353,8 @@ class Vehicle(
                 packingAdded = o.optBoolean("packingAdded", false)
                 files.addAll(o.optJSONArray("files").strings())
                 dealerSpecial = o.optBoolean("dealerSpecial", false)
+                dvlaRecord = o.optString("dvlaRecord")
+                dvlaCheckedMs = o.optLong("dvlaChecked")
                 baseModel = o.optString("baseModel"); dealer = o.optString("dealer")
             }
         }
