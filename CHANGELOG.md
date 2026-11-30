@@ -5,6 +5,10 @@ Each build uses the "Next" section as its release notes on GitHub, then renames 
 
 ## Next
 
+- (nothing yet)
+
+## v0.3.73
+
 - Trip diary: each trip has a Fuel economy section. Type in the MPG, or fill in litres with the miles on a tank or the odometer readings and it's worked out for you (UK gallons). A Towing tick is on by default for caravan trips.
 - Tow car, motorhome and campervan pages: a Fuel economy section with your average MPG from trips (towing and not towing shown separately) and an MPG calculator (litres, or money spent and price per litre, gives MPG, miles per litre, litres per 100 km and cost per mile).
 
