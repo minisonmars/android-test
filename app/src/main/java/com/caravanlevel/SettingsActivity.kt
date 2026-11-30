@@ -128,6 +128,24 @@ class SettingsActivity : Activity() {
         col.addView(ui.text("Share your vehicle's details with an AI app (Claude, Gemini, ChatGPT...) to help troubleshoot a problem. You choose what's included, and the app you pick handles it under its own privacy policy.", 15f, Colours.MUTED))
         col.addView(ui.button("Ask AI about this vehicle") { AskAi.show(this) })
 
+        col.addView(ui.label("DVLA tax and MOT check"))
+        col.addView(ui.text("Check a vehicle's tax and MOT and fill in its details from its registration, using the DVLA Vehicle Enquiry Service. You need your own free API key:\n" +
+            "1. Tap \"Apply for a key\" and fill in DVLA's form (it asks who you are and what you'll use it for).\n" +
+            "2. DVLA emails you the key. It can take a few days.\n" +
+            "3. Paste it below. Then use \"Check tax and MOT with DVLA\" on a motorhome, campervan or car page.\n" +
+            "The key stays on this phone and isn't included in backups. The registration is sent to DVLA when you check.", 15f, Colours.MUTED))
+        col.addView(ui.button("Apply for a key") {
+            try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Dvla.APPLY_URL))) } catch (_: Exception) { toast(Dvla.APPLY_URL) }
+        })
+        val dvlaKey = ui.field(Dvla.key(this), "Paste your DVLA API key", android.text.InputType.TYPE_CLASS_TEXT or
+            android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        dvlaKey.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(x: android.text.Editable?) = Dvla.setKey(this@SettingsActivity, x?.toString().orEmpty())
+            override fun beforeTextChanged(x: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(x: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        col.addView(dvlaKey)
+
         col.addView(ui.label("Android Auto"))
         col.addView(switch("Show the app on Android Auto", CarSwitch.on(this)) { CarSwitch.set(this, it) })
         col.addView(ui.text("On the car screen the app shows vehicle sizes, the level, the compass and checklists, as text. It uses the phone's sensors, so keep the phone in a fixed holder and tap Calibrate on the car screen once, parked on level ground.\n\n" +

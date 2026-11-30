@@ -78,6 +78,7 @@ class VehicleActivity : Page() {
         }
         detailList(v.details, "For example: Chassis number", "For example: Swift")
         dealerSpecial(v)
+        if (v.type.motorised) content.addView(ui.button("Check tax and MOT with DVLA", Colours.TILE) { dvlaCheck(v) })
 
         // Sizes: each one in the unit it was typed in
         content.addView(ui.heading("Sizes"))
@@ -219,6 +220,72 @@ class VehicleActivity : Page() {
             content.addView(ui.text(text, 17f, when (ok) { true -> Colours.ACCENT; false -> Colours.RED; null -> Colours.MUTED })
                 .apply { setPadding(0, ui.dp(6), 0, 0) })
         }
+    }
+
+    // ---------- DVLA ----------
+
+    private fun dvlaCheck(v: Vehicle) {
+        save()
+        val key = Dvla.key(this)
+        if (key.isBlank()) {
+            ui.confirm("DVLA API key needed",
+                "To check tax and MOT, add your own free DVLA API key in Settings > Experimental. It explains how to get one.",
+                "Open Settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
+            return
+        }
+        val reg = v.details.firstOrNull { it.label == "Registration" }?.value.orEmpty()
+        if (Dvla.clean(reg).isEmpty()) {
+            Toast.makeText(this, "Fill in the Registration first", Toast.LENGTH_LONG).show()
+            return
+        }
+        val wait = AlertDialog.Builder(this).setTitle("Checking ${Dvla.clean(reg)}").setMessage("Asking DVLA...").setCancelable(false).show()
+        Thread {
+            val result = try { Result.success(Dvla.lookup(key, reg)) } catch (e: Exception) {
+                Result.failure<Dvla.Info>(Exception(if (e is java.io.IOException && e.message?.startsWith("DVLA") != true)
+                    "Couldn't reach DVLA. Check you're online and try again." else e.message ?: "DVLA check failed"))
+            }
+            runOnUiThread {
+                wait.dismiss()
+                if (isFinishing) return@runOnUiThread
+                result.onFailure { AlertDialog.Builder(this).setTitle("DVLA check").setMessage(it.message).setPositiveButton("OK", null).show() }
+                result.onSuccess { dvlaResult(v, Dvla.clean(reg), it) }
+            }
+        }.start()
+    }
+
+    private fun dvlaResult(v: Vehicle, reg: String, d: Dvla.Info) {
+        val msg = d.lines().joinToString("\n").trim() +
+            "\n\nFrom the DVLA Vehicle Enquiry Service. Contains public sector information licensed under the Open Government Licence v3.0."
+        AlertDialog.Builder(this).setTitle(reg).setMessage(msg)
+            .setPositiveButton("Fill in and set reminders") { _, _ -> dvlaApply(v, d) }
+            .setNegativeButton("Close", null).show()
+    }
+
+    /** Fills in blank details only, and sets the MOT and Road tax reminders from DVLA's dates. */
+    private fun dvlaApply(v: Vehicle, d: Dvla.Info) {
+        val filled = mutableListOf<String>()
+        fun blank(label: String, value: String?) {
+            if (value.isNullOrBlank()) return
+            val line = v.details.firstOrNull { it.label.equals(label, true) }
+            if (line == null) { v.details.add(Detail(label, value)); filled.add(label) }
+            else if (line.value.isBlank()) { line.value = value; filled.add(label) }
+        }
+        blank("Make", d.make)
+        blank("Year", d.yearMade?.toString())
+        blank("Colour", d.colour)
+        blank("Fuel", d.fuel)
+        blank("Engine size", d.engineCc?.let { "$it cc" })
+        blank("First registered", d.firstReg)
+        val set = mutableListOf<String>()
+        d.motExpiry?.let { v.setReminder("MOT", it, repeatMonths = 12, notes = "MOT expiry date from DVLA."); set.add("MOT: ${Units.date(it)}") }
+        d.taxDue?.let { v.setReminder("Road tax", it, repeatMonths = 12, notes = "Tax due date from DVLA."); set.add("Road tax: ${Units.date(it)}") }
+        commits.clear()
+        GarageStore.save(this, garage)
+        Reminders.checkNow(this)
+        rebuild()
+        val msg = (if (filled.isEmpty()) "No blank details to fill in." else "Filled in: ${filled.joinToString(", ")}.") +
+            "\n\n" + (if (set.isEmpty()) "DVLA gave no MOT or tax dates, so no reminders were set." else "Reminders set:\n" + set.joinToString("\n"))
+        AlertDialog.Builder(this).setTitle("Done").setMessage(msg).setPositiveButton("OK", null).show()
     }
 
     /** Reminders for when the tyres (and spare) reach 5 years old, from their DOT codes. */
